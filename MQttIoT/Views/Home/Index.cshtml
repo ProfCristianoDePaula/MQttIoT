@@ -1,0 +1,115 @@
+﻿@{
+    ViewData["Title"] = "Dashboard IoT";
+}
+
+<div class="container">
+    <h1 class="text-center">Dashboard IoT - MQTT</h1>
+
+    <div class="row">
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header">
+                    Última Leitura do Sensor
+                </div>
+                <div class="card-body">
+                    <!-- Mostra a última mensagem formatada -->
+                    <p id="lastPayload">Aguardando dados...</p>
+                    <small id="lastTimestamp"></small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header">
+                    Status da Conexão
+                </div>
+                <div class="card-body">
+                    <!-- Status do SignalR -->
+                    <p id="connectionStatus">Conectando...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <h2 class="mt-4">Histórico de Recebimento</h2>
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Data/Hora</th>
+                <th>Tópico</th>
+                <th>Payload</th>
+            </tr>
+        </thead>
+        <tbody id="historyTable">
+            <!-- Linhas inseridas dinamicamente -->
+        </tbody>
+    </table>
+</div>
+
+@section Scripts {
+    <!-- Cliente JavaScript do SignalR (use o arquivo local instalado via LibMan/NPM) -->
+    <script src="~/lib/microsoft/signalr/dist/browser/signalr.js"></script>
+    <script>
+        const statusEl = document.getElementById('connectionStatus');
+        const lastPayloadEl = document.getElementById('lastPayload');
+        const lastTsEl = document.getElementById('lastTimestamp');
+        const table = document.getElementById('historyTable');
+
+        // Cria a conexão com o hub em /sensorHub
+        const connection = new signalR.HubConnectionBuilder()
+            .withUrl("/sensorHub")       // Deve bater com app.MapHub<SensorHub>("/sensorHub")
+            .withAutomaticReconnect()    // Reconecta automaticamente em caso de queda
+            .build();
+
+        // Formata o JSON do ESP32 em um texto amigável
+        function formatPayload(payload) {
+            try {
+                const obj = JSON.parse(payload);
+                const t = obj.temperatura ?? obj.temp ?? obj.t ?? '';
+                const u = obj.umidade ?? obj.humidade ?? obj.h ?? '';
+                if (t !== '' || u !== '') {
+                    return `Temperatura: ${t} °C | Umidade: ${u} %`;
+                }
+                return payload;
+            } catch {
+                // Se não for JSON válido, mostra como veio
+                return payload;
+            }
+        }
+
+        // Insere uma linha no topo da tabela e limita a 10 itens
+        function addRow(ts, topic, payload) {
+            const row = table.insertRow(0);
+            row.insertCell(0).innerText = new Date(ts).toLocaleString();
+            row.insertCell(1).innerText = topic;
+            row.insertCell(2).innerText = formatPayload(payload);
+
+            while (table.rows.length > 10) table.deleteRow(table.rows.length - 1);
+        }
+
+        // Handler chamado quando o servidor envia "ReceiveSensorData"
+        connection.on("ReceiveSensorData", function (data) {
+            lastPayloadEl.innerText = formatPayload(data.payload);
+            lastTsEl.innerText = new Date(data.timestamp).toLocaleString();
+            addRow(data.timestamp, data.topic, data.payload);
+        });
+
+        // Inicia a conexão com o hub
+        async function start() {
+            try {
+                await connection.start();
+                statusEl.innerText = "Conectado";
+            } catch (err) {
+                statusEl.innerText = "Erro de conexão. Tentando novamente...";
+                setTimeout(start, 3000);
+            }
+        }
+
+        // Feedback visual de reconexão
+        connection.onreconnecting(() => statusEl.innerText = "Reconectando...");
+        connection.onreconnected(() => statusEl.innerText = "Conectado");
+        connection.onclose(() => statusEl.innerText = "Desconectado. Tentando reconectar...");
+
+        start();
+    </script>
+}
